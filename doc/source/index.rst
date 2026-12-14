@@ -89,13 +89,11 @@ PyMechanical.
 
     .. grid-item-card:: :fa:`external-link-alt` Access PyMechanical documentation
         :link: https://mechanical.docs.pyansys.com/
-        :link-type: url
 
         Access the PyMechanical documentation for product-level details.
 
     .. grid-item-card:: :fa:`question` Find help or report issues
         :link: https://github.com/ansys/pymechanical-mcp/discussions
-        :link-type: url
 
         Ask questions or report issues on the GitHub Discussions page.
 
