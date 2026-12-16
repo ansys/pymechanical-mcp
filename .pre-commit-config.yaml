@@ -14,7 +14,7 @@ repos:
 
   # Add copyright statement to files
   - repo: https://github.com/ansys/pre-commit-hooks
-    rev: 5040e1fffc2867225e12b55a15e11d207663f1a6  # frozen: v0.8.4
+    rev: 096d4a2ef2adf0a1613adad22cea9bcb0c4ec21f  # frozen: v0.8.5
     hooks:
     - id: add-license-headers
       args:
@@ -58,7 +58,7 @@ repos:
 
   # Spell checking with typos
   - repo: https://github.com/crate-ci/typos
-    rev: 8b391c196c2711a727fc315f8746b2257df46920  # frozen: v1.53.0
+    rev: ac9205aa5fb2a3f132f5f4eeccb0085667fb9f61  # frozen: varcon-core-v5.0.8
     hooks:
       - id: typos
         args: ["--config", "doc/styles/typos.toml"]
