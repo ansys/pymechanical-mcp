@@ -350,6 +350,35 @@ class TestObjectDiscoveryIntegration:
         search = json.loads(describe_api(context, query="large deflection"))
         assert search["matches"][0]["name"] == "ANSYSAnalysisSettings.LargeDeflection"
 
+    def test_api_search_exact_and_natural_language_queries(self, context):
+        import json
+
+        from ansys.mechanical.mcp.tools import describe_api
+
+        for exact_name in (
+            "Mesh.AddSizing",
+            "Analysis.AddFixedSupport",
+            "Solution.AddEquivalentStress",
+            "Graphics.ExportImage",
+        ):
+            res = json.loads(describe_api(context, query=exact_name, limit=3))
+            assert res["success"] is True
+            assert [m["name"] for m in res["matches"][:1]] == [exact_name], res
+
+        for query, expected in (
+            ("mesh sizings", {"Mesh.AddSizing", "Mesh.MeshSizing"}),
+            ("element sizes", {"Mesh.ElementSize", "Sizing.ElementSize"}),
+            ("fixed supports", {"Analysis.AddFixedSupport"}),
+            ("equivalent stresses", {"Solution.AddEquivalentStress"}),
+            ("equivalent (von-mises) stress", {"Solution.AddEquivalentStress"}),
+            ("export images", {"Graphics.ExportImage"}),
+            ("save image", {"Graphics.ExportImage"}),
+        ):
+            res = json.loads(describe_api(context, query=query, limit=3))
+            assert res["success"] is True
+            top_names = [item["name"] for item in res["matches"]]
+            assert any(name in expected for name in top_names), (query, top_names)
+
     def test_installed_api_documentation(self, real_mechanical, context):
         import json
 
