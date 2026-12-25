@@ -2732,8 +2732,9 @@ def describe_api(
     object_id : int, optional
         ID of the object, as returned by ``find_objects``.
     query : str, optional
-        Keywords to search for in API names. Case-insensitive; every word must
-        match.
+        Keywords to search for in API names. Case-insensitive; handles common
+        plurals, separators, and targeted Mechanical phrasing while keeping
+        exact qualified names first.
     details_only : bool, default: True
         With ``object_id``, return only properties shown in the Details view,
         which are the settings a user normally edits. Set to ``False`` for every

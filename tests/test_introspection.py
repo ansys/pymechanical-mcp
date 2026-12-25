@@ -812,3 +812,675 @@ def test_mechanical_messages_keep_non_ascii_text():
     )
     result = json.loads(tools.get_mechanical_logs(make_context(mechanical), source="messages"))
     assert result["logs"] == "[Warning] Solver: Pr\u00fcfung \u2713"
+
+
+# ---------------------------------------------------------------------------
+# Version-aware Mechanical API search relevance benchmark & regression tests
+# ---------------------------------------------------------------------------
+# API type, member, and release-difference fixtures below are transcribed from
+# the public MIT-licensed ``ansys-mechanical-stubs`` v242 (2024 R2) and v261
+# (2026 R1) inventories, including high-similarity distractor members.
+# (full_name, alias, properties, methods, enum_values)
+_COMMON_API_SPECS = (
+    # Mesh sizing & distractors
+    (
+        "Ansys.ACT.Automation.Mechanical.MeshControls.Mesh",
+        None,
+        (
+            "ElementSize",
+            "UseAdaptiveSizing",
+            "InitialSizeSeed",
+            "ProximitySizeSources",
+            "ConnectionToleranceType",
+            "Nodes",
+            "Elements",
+        ),
+        ("AddSizing", "AddContactSizing", "AddDirectMorph", "GenerateMesh"),
+        (),
+    ),
+    ("Ansys.ACT.Automation.Mechanical.MeshConnection", None, ("ToleranceType",), (), ()),
+    (
+        "Ansys.ACT.Automation.Mechanical.MeshControls.Sizing",
+        None,
+        (
+            "Name",
+            "Type",
+            "State",
+            "Active",
+            "Images",
+            "Comments",
+            "Figures",
+            "ElementSize",
+            "LocalMinimumSize",
+            "ProximitySizeSources",
+        ),
+        ("AddImage", "AddComment", "AddFigure", "GenerateMesh"),
+        (),
+    ),
+    ("Ansys.ACT.Automation.Mechanical.MeshControls.ContactSizing", None, ("ElementSize",), (), ()),
+    ("Ansys.ACT.Automation.Mechanical.MeshControls.Deviation", None, ("MeshSize",), (), ()),
+    ("Ansys.ACT.Automation.Mechanical.MeshWorkflowStepGroup", None, ("MeshSize",), (), ()),
+    ("Ansys.ACT.Automation.Mechanical.MeshWorkflowControl", None, ("Name",), (), ()),
+    (
+        "Ansys.ACT.Automation.Mechanical.MeshControls.Weld",
+        None,
+        ("EdgeMeshSize", "EdgeMeshSizeAssignment", "Thickness"),
+        (),
+        (),
+    ),
+    # Fixed supports & analysis distractors
+    (
+        "Ansys.ACT.Automation.Mechanical.Analysis",
+        None,
+        ("AnalysisType", "Solver", "SolverName", "SolveConfiguration", "SolverFilesDirectory"),
+        (
+            "AddFixedSupport",
+            "AddForce",
+            "AddLocalVonMisesStressConstraint",
+            "AddGlobalVonMisesStressConstraint",
+            "Solve",
+        ),
+        (),
+    ),
+    (
+        "Ansys.ACT.Automation.Mechanical.GlobalVonMisesStressConstraint",
+        None,
+        ("StressType",),
+        (),
+        (),
+    ),
+    (
+        "Ansys.ACT.Automation.Mechanical.BoundaryConditions.FixedSupport",
+        None,
+        ("Name", "State", "Images"),
+        ("AddImage",),
+        (),
+    ),
+    (
+        "Ansys.Mechanical.DataModel.Enums.DataModelObjectCategory",
+        None,
+        (),
+        (),
+        (
+            "Analysis",
+            "Comment",
+            "Figure",
+            "FixedSupport",
+            "Image",
+            "EquivalentStress",
+            "EquivalentElasticStrain",
+        ),
+    ),
+    (
+        "Ansys.Mechanical.DataModel.Enums.BoundaryConditionSelectionType",
+        None,
+        (),
+        (),
+        ("AllFixedSupports",),
+    ),
+    # Equivalent stress / strain & distractors
+    (
+        "Ansys.ACT.Automation.Mechanical.Solution",
+        None,
+        ("Status",),
+        (
+            "AddEquivalentStress",
+            "AddEquivalentStressRS",
+            "AddEquivalentStressPSD",
+            "AddEquivalentElasticStrain",
+            "AddEquivalentPlasticStrain",
+            "AddTotalDeformation",
+            "EvaluateAllResults",
+        ),
+        (),
+    ),
+    (
+        "Ansys.ACT.Automation.Mechanical.Results.StressResults.EquivalentStress",
+        None,
+        ("Maximum", "Minimum"),
+        (),
+        (),
+    ),
+    (
+        "Ansys.ACT.Automation.Mechanical.Results.ProbeResults.StressProbe",
+        None,
+        ("EquivalentStress", "MaximumEquivalentStress", "MinimumEquivalentStress"),
+        (),
+        (),
+    ),
+    (
+        "Ansys.ACT.Automation.Mechanical.Results.ProbeResults.StrainProbe",
+        None,
+        ("EquivalentStrain", "MaximumEquivalentStrain", "MinimumEquivalentStrain"),
+        (),
+        (),
+    ),
+    (
+        "Ansys.Mechanical.DataModel.Enums.ResultType",
+        None,
+        (),
+        (),
+        ("EquivalentStress", "EquivalentElasticStrain"),
+    ),
+    (
+        "Ansys.Mechanical.DataModel.Enums.TopoConstraintStressType",
+        None,
+        (),
+        (),
+        ("VonMisesStress",),
+    ),
+    (
+        "Ansys.Mechanical.DataModel.Enums.TopoObjectiveFormulation",
+        None,
+        (),
+        (),
+        ("VonMisesStress",),
+    ),
+    (
+        "Ansys.Mechanical.DataModel.Enums.FatigueStressComponentType",
+        None,
+        (),
+        (),
+        ("FatigueToolComponent_X", "FatigueToolComponent_Y", "FatigueToolComponent_YZ"),
+    ),
+    # Image export & distractors
+    (
+        "Ansys.ACT.Common.Graphics.MechanicalGraphicsWrapper",
+        "Graphics",
+        ("ImageExportRescaleGraphOverlayPreference",),
+        ("ExportImage", "ExportScreenToImage", "ExportViewportImage"),
+        (),
+    ),
+    (
+        "Ansys.Mechanical.DataModel.Enums.GraphicsImageExportFormat",
+        None,
+        (),
+        (),
+        ("PNG", "JPG", "BMP"),
+    ),
+    (
+        "Ansys.ACT.Automation.Mechanical.Results.ResultTrackers.TotalMassAverageVelocityTracker",
+        None,
+        ("Images",),
+        ("AddImage",),
+        (),
+    ),
+    # Controls & singular-guard types
+    (
+        "Ansys.ACT.Automation.Mechanical.AnalysisSettings.ANSYSAnalysisSettings",
+        None,
+        ("LargeDeflection", "Stress"),
+        (),
+        (),
+    ),
+    (
+        "Ansys.ACT.Automation.Mechanical.Project",
+        None,
+        ("SaveProjectAfterSolution",),
+        ("Save", "SaveAs"),
+        (),
+    ),
+    (
+        "Ansys.ACT.Automation.Mechanical.Body",
+        None,
+        ("Mass", "Thickness", "VisibleProperties"),
+        ("GenerateMesh", "GetVisiblePropertyNames"),
+        (),
+    ),
+    ("Ansys.ACT.Automation.Mechanical.CircularCrossSection", None, ("Area",), (), ()),
+    ("Ansys.ACT.Automation.Mechanical.Geometry", None, (), ("GetBodies", "GetBody"), ()),
+    ("Ansys.ACT.Automation.Mechanical.Model", None, ("Analyses",), (), ()),
+    ("Ansys.ACT.Automation.Mechanical.NastranExportOptions", None, (), ("TryAdd",), ()),
+    ("Ansys.Core.Units.Quantity", "Quantity", (), ("TryParse",), ()),
+    ("Ansys.ACT.Automation.Mechanical.BoundaryConditions.RotatingForce", None, ("Axis",), (), ()),
+    ("Ansys.ACT.Automation.Mechanical.VirtualTopology", None, ("MaxEdgeLength",), (), ()),
+    (
+        "Ansys.ACT.Automation.Mechanical.Results.ProbeResults.DeformationProbe",
+        None,
+        ("TotalDeformation",),
+        (),
+        (),
+    ),
+    (
+        "Ansys.ACT.Automation.Mechanical.Connections.ContactRegion",
+        None,
+        ("ContactFormulation", "BondedMaximumOffset"),
+        (),
+        (),
+    ),
+    ("Ansys.ACT.Interfaces.Mechanical.IMechanicalExtAPI", "ExtAPI", ("SelectionManager",), (), ()),
+    (
+        "Ansys.ACT.Interfaces.Common.ISelectionManager",
+        "ExtAPI.SelectionManager",
+        (),
+        ("AddSelection", "ClearSelection"),
+        (),
+    ),
+    ("Ansys.Mechanical.DataModel.Enums.ContactType", None, (), (), ("Bonded", "Frictional")),
+    (
+        "Ansys.Mechanical.DataModel.Enums.ResponseConstraintType",
+        None,
+        (),
+        (),
+        ("LocalVonMisesStressConstraint",),
+    ),
+    ("Ansys.Mechanical.DataModel.Enums.SolverType", None, (), (), ("Direct", "Iterative")),
+)
+
+# Real API additions observed between ansys-mechanical-stubs v242 and v261:
+# full_name -> (properties, methods)
+_V261_ADDITIONS = {
+    "Ansys.ACT.Automation.Mechanical.MeshControls.Mesh": (
+        ("MeshSizing",),
+        ("GetMeshSizing", "GetAdvancedMeshSizingDefaults", "GenerateMeshOnBodies"),
+    ),
+    "Ansys.ACT.Automation.Mechanical.MeshWorkflowStepGroup": (
+        ("ActiveSizingSettings",),
+        ("IsSizingSettings",),
+    ),
+    "Ansys.ACT.Automation.Mechanical.MeshWorkflowControl": (("AutoQuad_MeshSize",), ()),
+    "Ansys.ACT.Common.Graphics.MechanicalGraphicsWrapper": ((), ("ExportImageToClipboard",)),
+}
+
+
+class _StubClrType:
+    """Minimal hashable stand-in for a reflected .NET ``System.Type``."""
+
+    def __init__(self, full_name: str, is_enum: bool = False):
+        self.FullName = full_name
+        self.Name = full_name.rsplit(".", 1)[-1]
+        self.IsEnum = is_enum
+        self.IsGenericType = False
+
+
+def _build_release_index(release: str) -> dict:
+    """Build a release-specific ``_mcp_api_index`` dict from real stub metadata."""
+    types = []
+    entries = []
+    aliases = {}
+    additions = _V261_ADDITIONS if release == "261" else {}
+    for full_name, alias, props, methods, enums in _COMMON_API_SPECS:
+        short_name = full_name.rsplit(".", 1)[-1]
+        clr_type = _StubClrType(full_name, is_enum=bool(enums))
+        types.append(clr_type)
+        if alias:
+            aliases[full_name] = alias
+        display = alias or short_name
+        prefix = display.lower() + "."
+        extra_props, extra_methods = additions.get(full_name, ((), ()))
+        members = (
+            [(m, "property") for m in props + extra_props]
+            + [(m, "method") for m in methods + extra_methods]
+            + [(m, "enum_value") for m in enums]
+        )
+        for member, kind in members:
+            info = (
+                SimpleNamespace(
+                    CanWrite=True,
+                    GetSetMethod=lambda: object(),
+                    PropertyType=SimpleNamespace(Name="Object", IsGenericType=False),
+                )
+                if kind == "property"
+                else None
+            )
+            entries.append((prefix + member.lower(), clr_type, member, kind, info))
+    return {"types": types, "entries": entries, "aliases": aliases}
+
+
+def _make_search_runner(release: str = "261"):
+    """Run the production ``_mcp_search_api`` directly against a release index."""
+    index = _build_release_index(release)
+    doc_calls = []
+
+    def fake_doc(clr_type, member=None, kind=None, info=None, full=False):
+        doc_calls.append((clr_type.FullName, member, full))
+        if member:
+            return {
+                "status": "available",
+                "source": "Ansys.xml",
+                "source_kind": "installed_xml",
+                "entries": [{"member_id": f"M:{clr_type.FullName}.{member}", "summary": "Docs."}],
+            }
+        return {"status": "missing", "source": None, "source_kind": "installed_xml", "entries": []}
+
+    namespace = {
+        "_mcp_error": lambda code, message, details=None: {
+            "success": False,
+            "error_code": code,
+            "error": message,
+            "details": details or {},
+        },
+        "_mcp_context": lambda: {
+            "product_version": "2026 R1" if release == "261" else "2024 R2",
+            "python_engine": "IronPython 2.7.4",
+        },
+        "_mcp_writable": lambda info: bool(info and info.CanWrite),
+        "_mcp_type_name": lambda clr_type: clr_type.Name,
+    }
+    exec(introspection._API_DOCUMENTATION + introspection._SEARCH_API, namespace)  # noqa: S102
+    namespace["_mcp_api_index"] = lambda: index
+    namespace["_mcp_documentation"] = fake_doc
+    namespace["_mcp_signature"] = lambda clr_type, member, kind, info: (
+        f"{member}()" if kind == "method" else f"{member}: {kind}"
+    )
+
+    def search(query: str, limit: int = 10) -> dict:
+        return namespace["_mcp_search_api"]({"query": query, "limit": limit})
+
+    return search, doc_calls, namespace
+
+
+_COMMON_TOP_THREE_CASES = (
+    # 1. Mesh sizing
+    ("add mesh sizing", {"Mesh.AddSizing"}),
+    ("mesh size", {"Mesh.ElementSize"}),
+    ("mesh sizes", {"Mesh.ElementSize"}),
+    ("mesh_size", {"Mesh.ElementSize"}),
+    ("element size", {"Mesh.ElementSize", "Sizing.ElementSize"}),
+    ("element sizes", {"Mesh.ElementSize", "Sizing.ElementSize"}),
+    # 2. Fixed supports
+    ("fixed support", {"Analysis.AddFixedSupport"}),
+    ("fixed supports", {"Analysis.AddFixedSupport"}),
+    ("add fixed supports", {"Analysis.AddFixedSupport"}),
+    ("fixed-support", {"Analysis.AddFixedSupport"}),
+    ("fixed_support", {"Analysis.AddFixedSupport"}),
+    # 3. Equivalent stress
+    ("equivalent stress", {"Solution.AddEquivalentStress"}),
+    ("equivalent stresses", {"Solution.AddEquivalentStress"}),
+    ("von mises stress", {"Solution.AddEquivalentStress"}),
+    ("von-mises stress", {"Solution.AddEquivalentStress"}),
+    ("vonmises stress", {"Solution.AddEquivalentStress"}),
+    ("equivalent (von-mises) stress", {"Solution.AddEquivalentStress"}),
+    # 4. Image export
+    ("export image", {"Graphics.ExportImage"}),
+    ("image export", {"Graphics.ExportImage"}),
+    ("export images", {"Graphics.ExportImage"}),
+    ("image exports", {"Graphics.ExportImage"}),
+    ("save image", {"Graphics.ExportImage"}),
+    ("save images", {"Graphics.ExportImage"}),
+    ("screenshot", {"Graphics.ExportImage"}),
+    ("export screenshot", {"Graphics.ExportImage"}),
+    ("save screenshot", {"Graphics.ExportImage"}),
+    ("export png", {"GraphicsImageExportFormat.PNG"}),
+)
+
+_RELEASE_TOP_THREE_CASES = (
+    ("mesh sizing", {"242": {"Mesh.AddSizing"}, "261": {"Mesh.MeshSizing", "Mesh.AddSizing"}}),
+    ("mesh sizings", {"242": {"Mesh.AddSizing"}, "261": {"Mesh.MeshSizing", "Mesh.AddSizing"}}),
+)
+
+
+@pytest.mark.unit
+class TestSearchApiRelevance:
+    @pytest.mark.parametrize("release", ["242", "261"])
+    @pytest.mark.parametrize(("query", "expected"), _COMMON_TOP_THREE_CASES)
+    def test_common_top_three_benchmark(self, release, query, expected):
+        search, _, _ = _make_search_runner(release)
+        result = search(query, limit=10)
+        assert result["success"] is True
+        top_three = [m["name"] for m in result["matches"][:3]]
+        assert any(name in expected for name in top_three), (release, query, top_three)
+
+    @pytest.mark.parametrize("release", ["242", "261"])
+    @pytest.mark.parametrize(("query", "expected_by_release"), _RELEASE_TOP_THREE_CASES)
+    def test_release_variant_top_three_benchmark(self, release, query, expected_by_release):
+        search, _, _ = _make_search_runner(release)
+        result = search(query, limit=10)
+        assert result["success"] is True
+        top_three = [m["name"] for m in result["matches"][:3]]
+        assert any(name in expected_by_release[release] for name in top_three), (
+            release,
+            query,
+            top_three,
+        )
+
+    @pytest.mark.parametrize(
+        ("query", "expected_first"),
+        [
+            ("Mesh.AddSizing", "Mesh.AddSizing"),
+            ("MESH.ADDSIZING", "Mesh.AddSizing"),
+            ("Mesh.ElementSize", "Mesh.ElementSize"),
+            ("Ansys.ACT.Automation.Mechanical.MeshControls.Mesh.AddSizing", "Mesh.AddSizing"),
+            ("Analysis.AddFixedSupport", "Analysis.AddFixedSupport"),
+            ("Analysis.AddFixedSupport()", "Analysis.AddFixedSupport"),
+            (
+                "Ansys.ACT.Automation.Mechanical.Analysis.AddFixedSupport",
+                "Analysis.AddFixedSupport",
+            ),
+            ("Solution.AddEquivalentStress", "Solution.AddEquivalentStress"),
+            ("Graphics.ExportImage", "Graphics.ExportImage"),
+            (
+                "Ansys.ACT.Common.Graphics.MechanicalGraphicsWrapper.ExportImage",
+                "Graphics.ExportImage",
+            ),
+            ("Analysis.Solve", "Analysis.Solve"),
+            ("Ansys.ACT.Automation.Mechanical.Analysis.Solve", "Analysis.Solve"),
+            ("GraphicsImageExportFormat.PNG", "GraphicsImageExportFormat.PNG"),
+            ("SolverType.Direct", "SolverType.Direct"),
+            ("SelectionManager.AddSelection", "ExtAPI.SelectionManager.AddSelection"),
+        ],
+    )
+    def test_exact_qualified_names_rank_first_and_load_full_docs(self, query, expected_first):
+        search, doc_calls, _ = _make_search_runner("261")
+        result = search(query, limit=5)
+        assert result["matches"][0]["name"] == expected_first
+        assert result["matches"][0]["documentation"]["status"] == "available"
+        member_doc_calls = [call for call in doc_calls if call[1] is not None]
+        assert member_doc_calls[0][2] is True
+
+    @pytest.mark.parametrize(
+        ("query", "expected_first", "distractor"),
+        [
+            (
+                "MeshConnection.ToleranceType",
+                "MeshConnection.ToleranceType",
+                "Mesh.ConnectionToleranceType",
+            ),
+            (
+                "Mesh.ConnectionToleranceType",
+                "Mesh.ConnectionToleranceType",
+                "MeshConnection.ToleranceType",
+            ),
+            (
+                "FatigueStressComponentType.FatigueToolComponent_Y",
+                "FatigueStressComponentType.FatigueToolComponent_Y",
+                "FatigueStressComponentType.FatigueToolComponent_X",
+            ),
+            (
+                "FatigueStressComponentType.FatigueToolComponent_X",
+                "FatigueStressComponentType.FatigueToolComponent_X",
+                "FatigueStressComponentType.FatigueToolComponent_Y",
+            ),
+            (
+                "FatigueStressComponentType.FatigueToolComponent_YZ",
+                "FatigueStressComponentType.FatigueToolComponent_YZ",
+                "FatigueStressComponentType.FatigueToolComponent_Y",
+            ),
+            (
+                "MeshWorkflowControl.AutoQuad_MeshSize",
+                "MeshWorkflowControl.AutoQuad_MeshSize",
+                "Deviation.MeshSize",
+            ),
+        ],
+    )
+    def test_exact_qualified_names_preserve_dot_and_underscore_boundaries(
+        self, query, expected_first, distractor
+    ):
+        search, _, _ = _make_search_runner("261")
+        top_one = search(query, limit=1)["matches"]
+        assert len(top_one) == 1
+        assert top_one[0]["name"] == expected_first
+        assert "documentation" in top_one[0]
+
+        wider = search(query, limit=5)["matches"]
+        assert wider[0]["name"] == expected_first
+        assert "documentation" in wider[0]
+        for other in wider[1:]:
+            assert "documentation" not in other
+        distractor_hit = next((m for m in wider if m["name"] == distractor), None)
+        if distractor_hit is not None:
+            assert "documentation" not in distractor_hit
+
+    def test_non_exact_queries_return_summary_without_full_docs(self):
+        search, doc_calls, _ = _make_search_runner("261")
+        result = search("fixed supports", limit=3)
+        assert result["matches"][0]["name"] == "Analysis.AddFixedSupport"
+        assert "documentation" not in result["matches"][0]
+        assert result["matches"][0]["summary"] == "Docs."
+        assert all(full is False for _, member, full in doc_calls if member is not None)
+
+    def test_version_specific_apis_are_only_returned_when_present(self):
+        search_242, _, _ = _make_search_runner("242")
+        search_261, _, _ = _make_search_runner("261")
+
+        # ExportImageToClipboard exists in v251+ (covered by v261 fixture), not v242.
+        assert "Graphics.ExportImageToClipboard" not in {
+            m["name"] for m in search_242("export image to clipboard")["matches"]
+        }
+        assert search_261("export image to clipboard")["matches"][0]["name"] == (
+            "Graphics.ExportImageToClipboard"
+        )
+
+        # Mesh.MeshSizing exists in v252+ (covered by v261 fixture), not v242;
+        # v242 still surfaces Mesh.AddSizing first.
+        names_242 = [m["name"] for m in search_242("mesh sizing")["matches"]]
+        names_261 = [m["name"] for m in search_261("mesh sizing")["matches"]]
+        assert "Mesh.MeshSizing" not in names_242
+        assert names_242[0] == "Mesh.AddSizing"
+        assert "Mesh.MeshSizing" in names_261[:3]
+        assert "Mesh.AddSizing" in names_261[:3]
+
+        # Mesh.GenerateMeshOnBodies exists in v261+, not v242; v242 still returns
+        # the real Body.GenerateMesh distractor for spaced queries without fabricating
+        # Mesh.GenerateMeshOnBodies.
+        for query in ("generate mesh on bodies", "generate mesh on body", "GenerateMeshOnBodies"):
+            names = {m["name"] for m in search_242(query)["matches"]}
+            assert "Mesh.GenerateMeshOnBodies" not in names
+            if " " in query:
+                assert "Body.GenerateMesh" in names
+        assert search_261("generate mesh on bodies")["matches"][0]["name"] == (
+            "Mesh.GenerateMeshOnBodies"
+        )
+        assert search_261("generate mesh on body")["matches"][0]["name"] == (
+            "Mesh.GenerateMeshOnBodies"
+        )
+        assert search_261("GenerateMeshOnBodies")["matches"][0]["name"] == (
+            "Mesh.GenerateMeshOnBodies"
+        )
+
+    def test_exact_camel_case_plural_members_rank_first(self):
+        search, _, _ = _make_search_runner("261")
+        get_bodies = [m["name"] for m in search("GetBodies", limit=5)["matches"]]
+        assert get_bodies[0] == "Geometry.GetBodies"
+        assert "Geometry.GetBody" in get_bodies
+
+        visible_props = [m["name"] for m in search("VisibleProperties", limit=5)["matches"]]
+        assert visible_props[0] == "Body.VisibleProperties"
+
+    def test_exact_single_identifiers_and_add_creator_prefix_guard(self):
+        search, _, _ = _make_search_runner("261")
+        assert search("Direct")["matches"][0]["name"] == "SolverType.Direct"
+        assert search("PNG")["matches"][0]["name"] == "GraphicsImageExportFormat.PNG"
+        assert search("Bonded")["matches"][0]["name"] == "ContactType.Bonded"
+        assert search("Image")["matches"][0]["name"] == "DataModelObjectCategory.Image"
+        assert search("Comment")["matches"][0]["name"] == "DataModelObjectCategory.Comment"
+        assert search("Figure")["matches"][0]["name"] == "DataModelObjectCategory.Figure"
+
+        # Non-prefix methods containing "Add" (e.g. TryAdd) must not be boosted as Add<Target>.
+        try_hits = [m["name"] for m in search("try", limit=5)["matches"]]
+        assert try_hits[0] == "Quantity.TryParse"
+        assert try_hits.index("Quantity.TryParse") < try_hits.index("NastranExportOptions.TryAdd")
+
+    def test_acronym_tokenization_and_dotted_aliases(self):
+        search, _, namespace = _make_search_runner("261")
+        assert namespace["_mcp_ident_tokens"]("ExtAPI.Application") == (
+            "ext",
+            "api",
+            "application",
+        )
+        assert namespace["_mcp_ident_tokens"]("ExtAPI.SelectionManager") == (
+            "ext",
+            "api",
+            "selection",
+            "manager",
+        )
+        assert search("ext api selection manager")["matches"][0]["name"] == (
+            "ExtAPI.SelectionManager"
+        )
+
+    def test_von_mises_preserves_strain_and_constraint_semantics(self):
+        search, _, _ = _make_search_runner("261")
+
+        # Strain queries must return strain APIs, never stress APIs.
+        strain_top = [m["name"] for m in search("von mises strain")["matches"][:3]]
+        assert "StrainProbe.EquivalentStrain" in strain_top
+        assert all("Stress" not in name for name in strain_top)
+
+        elastic_top = [m["name"] for m in search("von mises elastic strain")["matches"][:3]]
+        assert elastic_top[0] == "Solution.AddEquivalentElasticStrain"
+
+        # Explicit constraint queries keep both constraint creators in the top 3 even alongside
+        # GlobalVonMisesStressConstraint.StressType.
+        constraint_top = [m["name"] for m in search("von mises stress constraint")["matches"][:3]]
+        assert "Analysis.AddLocalVonMisesStressConstraint" in constraint_top
+        assert "Analysis.AddGlobalVonMisesStressConstraint" in constraint_top
+
+    def test_save_image_alias_does_not_affect_save_project(self):
+        search, _, _ = _make_search_runner("261")
+        assert search("save project")["matches"][0]["name"] == "Project.Save"
+
+    def test_singularization_guards_irregulars_and_ies_normalization(self):
+        search, _, _ = _make_search_runner("261")
+        # Words ending in -ss, -is, -us must not be mangled.
+        assert "ANSYSAnalysisSettings.Stress" in [m["name"] for m in search("stress")["matches"]]
+        assert "Body.Mass" in [m["name"] for m in search("mass")["matches"]]
+        assert "Body.Thickness" in [m["name"] for m in search("thickness")["matches"]]
+        assert "Solution.Status" in [m["name"] for m in search("status")["matches"]]
+        assert "Analysis.AnalysisType" in [m["name"] for m in search("analysis")["matches"]]
+        # Irregular plurals and -as plurals normalize without false substring hits.
+        assert search("analyses")["matches"][0]["name"] == "Model.Analyses"
+        assert search("statuses")["matches"][0]["name"] == "Solution.Status"
+        assert search("axes")["matches"][0]["name"] == "RotatingForce.Axis"
+        assert search("areas")["matches"][0]["name"] == "CircularCrossSection.Area"
+        # -ies plural queries match -ies API members in both plural and singular forms.
+        assert search("visible properties")["matches"][0]["name"] == "Body.VisibleProperties"
+        assert search("visible property")["matches"][0]["name"] == "Body.VisibleProperties"
+
+    def test_type_lookup_limits_canonical_names_and_invalid_queries(self):
+        search, _, _ = _make_search_runner("261")
+
+        # Type lookup works for exact, plural, and UI phrase queries.
+        assert search("FixedSupport")["types"][0]["type"].endswith(".FixedSupport")
+        assert search("fixed supports")["types"][0]["type"].endswith(".FixedSupport")
+        assert search("equivalent (von-mises) stress")["types"][0]["type"].endswith(
+            ".EquivalentStress"
+        )
+
+        # Result limits and truncation flags are preserved.
+        limited = search("equivalent stress", limit=2)
+        assert len(limited["matches"]) == 2
+        assert limited["match_count"] > 2
+        assert limited["truncated"] is True
+
+        # Existing control queries keep top-1 / top-3 behavior.
+        assert search("large deflection")["matches"][0]["name"] == (
+            "ANSYSAnalysisSettings.LargeDeflection"
+        )
+        assert search("contact formulation")["matches"][0]["name"] == (
+            "ContactRegion.ContactFormulation"
+        )
+        assert "Solution.AddTotalDeformation" in [
+            m["name"] for m in search("total deformation")["matches"][:3]
+        ]
+
+        # Nonexistent and punctuation-only queries fail or return empty cleanly.
+        empty = search("nonexistent warp drive")
+        assert empty["success"] is True
+        assert empty["matches"] == []
+        assert empty["match_count"] == 0
+        assert empty["truncated"] is False
+
+        for bad in ("   ", "...", "---", "()"):
+            err = search(bad)
+            assert err["success"] is False
+            assert err["error_code"] == "invalid_arguments"

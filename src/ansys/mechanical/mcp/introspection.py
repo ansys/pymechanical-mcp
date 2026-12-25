@@ -831,9 +831,90 @@ def _mcp_documentation(clr_type, member=None, kind=None, info=None, full=False):
 """
 
 _SEARCH_API = r"""
+import re
 
 _MCP_API_NAMESPACES = ('Ansys.ACT.Automation.Mechanical', 'Ansys.Mechanical.DataModel.Enums')
 _MCP_KIND_ORDER = {'property': 0, 'method': 1, 'enum_value': 2}
+_MCP_TRAIL_CALL = re.compile(r'\s*\(\s*\)\s*$')
+_MCP_SPLIT_QUERY = re.compile(r'[\s._/\-()\[\],:;]+')
+_MCP_SPLIT_IDENT = re.compile(r'[A-Z]+(?=[A-Z][a-z]|\d|[^A-Za-z]|$)|[A-Z]?[a-z]+|\d+')
+_MCP_KEEP_TRAILING_S = frozenset((
+    'alias', 'bias', 'graphics', 'mises', 'series', 'species', 'vonmises',
+))
+_MCP_IRREGULAR_SINGULARS = {
+    'analyses': 'analysis',
+    'axes': 'axis',
+    'indices': 'index',
+    'statuses': 'status',
+}
+_MCP_ADD_TOKEN = frozenset(('add',))
+# Applied sequentially; keep longer phrases before sub-phrases.
+_MCP_PHRASE_ALIASES = (
+    (('von', 'mises'), ('equivalent',)),
+    (('vonmises',), ('equivalent',)),
+    (('save', 'image'), ('export', 'image')),
+    (('save', 'screenshot'), ('export', 'image')),
+    (('screenshot',), ('export', 'image')),
+)
+
+
+def _mcp_singular(word):
+    if word in _MCP_IRREGULAR_SINGULARS:
+        return _MCP_IRREGULAR_SINGULARS[word]
+    if len(word) <= 3 or word in _MCP_KEEP_TRAILING_S:
+        return word
+    if word.endswith('ies') and len(word) > 4:
+        return word[:-3] + 'y'
+    if word.endswith(('sses', 'shes', 'ches', 'xes', 'zzes')) and len(word) > 4:
+        return word[:-2]
+    if word.endswith('s') and not word.endswith(('ss', 'us', 'is', 'ys')):
+        return word[:-1]
+    return word
+
+
+def _mcp_ident_tokens(text):
+    return tuple(_mcp_singular(tok.lower()) for tok in _MCP_SPLIT_IDENT.findall(text))
+
+
+def _mcp_query_variants(raw_words):
+    variants = []
+    seen = set()
+
+    def _add(words, is_alias):
+        deduped = []
+        for word in words:
+            if word and word not in deduped:
+                deduped.append(word)
+        if not deduped:
+            return
+        key = tuple(deduped)
+        if key not in seen:
+            seen.add(key)
+            variants.append((key, frozenset(deduped), is_alias))
+
+    norm = [_mcp_singular(w) for w in raw_words]
+    _add(norm, False)
+    if any(n not in r for r, n in zip(raw_words, norm)):
+        _add(raw_words, False)
+
+    expanded = list(norm)
+    changed = False
+    for source, target in _MCP_PHRASE_ALIASES:
+        span = len(source)
+        out = []
+        pos = 0
+        while pos < len(expanded):
+            if tuple(expanded[pos : pos + span]) == source:
+                out.extend(target)
+                pos += span
+                changed = True
+            else:
+                out.append(expanded[pos])
+                pos += 1
+        expanded = out
+    if changed:
+        _add(expanded, True)
+    return variants
 
 
 def _mcp_api_index():
@@ -916,62 +997,186 @@ def _mcp_signature(clr_type, member, kind, info):
 
 
 def _mcp_search_api(args):
-    words = [w.lower() for w in args['query'].replace('.', ' ').split() if w]
-    if not words:
+    raw_exact = _MCP_TRAIL_CALL.sub('', args['query'].strip().lower())
+    raw_words = [w for w in _MCP_SPLIT_QUERY.split(raw_exact) if w]
+    if not raw_words:
         return _mcp_error('invalid_arguments', 'query must contain a word to search for.')
-    joined = ''.join(words)
+    joined = ''.join(raw_words)
+    has_dot = '.' in raw_exact
+    if has_dot:
+        dot_raw_exact = '.' + raw_exact
+        exact_member = raw_exact.rsplit('.', 1)[-1]
+        dotted_exact = ''
+        dotted_member = ''
+    else:
+        dot_raw_exact = ''
+        exact_member = ''
+        space_parts = raw_exact.split()
+        if len(space_parts) > 1:
+            dotted_exact = '.'.join(space_parts)
+            dotted_member = space_parts[-1]
+        else:
+            dotted_exact = ''
+            dotted_member = ''
+    variants = _mcp_query_variants(raw_words)
     limit = args['limit']
     index = _mcp_api_index()
 
     # A query that names a type returns its full member list, like help() on a class.
-    described = []
     aliases = index['aliases']
+    variant_joined = set(''.join(words) for words, _, _ in variants)
+    variant_joined.add(joined)
+    exact_types = []
+    fallback_types = []
     for clr_type in index['types']:
-        names = (clr_type.Name.lower(), (clr_type.FullName or '').lower().replace('.', ''),
-                 aliases.get(clr_type.FullName, '').lower().replace('.', ''))
-        if joined in names:
-            members = [
-                _mcp_signature(t, member, kind, info)
-                for _, t, member, kind, info in index['entries'] if t is clr_type
-            ]
-            described.append({
-                'type': str(clr_type.FullName),
-                'script_name': aliases.get(clr_type.FullName),
-                'kind': 'enum' if clr_type.IsEnum else 'class',
-                'members': members,
-                'documentation': _mcp_documentation(clr_type, full=True),
-            })
+        full_low = (clr_type.FullName or '').lower()
+        alias_low = aliases.get(clr_type.FullName, '').lower()
+        name_low = clr_type.Name.lower()
+        if raw_exact in (name_low, full_low, alias_low):
+            exact_types.append(clr_type)
+        elif not has_dot:
+            compact_names = (
+                name_low,
+                full_low.replace('.', ''),
+                alias_low.replace('.', ''),
+            )
+            if any(vj in compact_names for vj in variant_joined):
+                fallback_types.append(clr_type)
+    described = []
+    for clr_type in (exact_types + fallback_types)[:3]:
+        members = [
+            _mcp_signature(t, member, kind, info)
+            for _, t, member, kind, info in index['entries'] if t is clr_type
+        ]
+        described.append({
+            'type': str(clr_type.FullName),
+            'script_name': aliases.get(clr_type.FullName),
+            'kind': 'enum' if clr_type.IsEnum else 'class',
+            'members': members,
+            'documentation': _mcp_documentation(clr_type, full=True),
+        })
+
+    # Built once per session; reuse member and type token sets to keep cold start light.
+    search_meta = index.get('search_meta')
+    if search_meta is None:
+        type_full = dict((t, (t.FullName or '').lower()) for t in index['types'])
+        type_tokens = dict(
+            (t, frozenset(_mcp_ident_tokens(aliases.get(t.FullName, t.Name))))
+            for t in index['types']
+        )
+        member_cache = {}
+        search_meta = []
+        for key, clr_type, member, _, _ in index['entries']:
+            cached_m = member_cache.get(member)
+            if cached_m is None:
+                m_tokens = _mcp_ident_tokens(member)
+                cached_m = (
+                    member.lower(),
+                    frozenset(m_tokens),
+                    bool(m_tokens and m_tokens[0] == 'add'),
+                )
+                member_cache[member] = cached_m
+            mlow, m_set, starts_add = cached_m
+            qualified = type_full[clr_type] + '.' + mlow
+            alias_key = None if key in qualified else key
+            search_meta.append((
+                qualified,
+                alias_key,
+                mlow,
+                m_set,
+                type_tokens[clr_type],
+                starts_add,
+            ))
+        index['search_meta'] = search_meta
 
     ranked = []
-    # Built once per session; a short key is contained in the qualified name except for aliases.
-    haystacks = index.get('haystacks')
-    if haystacks is None:
-        names = dict((t, (t.FullName or '').lower()) for t in index['types'])
-        haystacks = []
-        for key, clr_type, member, _, _ in index['entries']:
-            qualified = names[clr_type] + '.' + member.lower()
-            haystacks.append((qualified, None if key in qualified else key))
-        index['haystacks'] = haystacks
-    for (key, clr_type, member, kind, info), (qualified, alias_key) in zip(
-            index['entries'], haystacks):
-        if not all(w in qualified for w in words) and not (
-                alias_key and all(w in alias_key for w in words)):
-            continue
-        name = member.lower()
-        if name == joined or key.replace('.', '') == joined:
-            score = 0
-        elif all(w in name for w in words):
-            score = 1
+    for pos, (key, clr_type, member, kind, info) in enumerate(index['entries']):
+        qualified, alias_key, mlow, m_set, t_tokens, starts_add = search_meta[pos]
+        best = None
+
+        # Sort keys are 7-tuples bucketed by leading tier (0..5); secondary slots
+        # are tier-specific so each tier orders candidates by its own tie-breakers.
+        # Tier 0: Exact qualified names preserving dot and underscore boundaries.
+        if has_dot and mlow == exact_member and (
+            key == raw_exact
+            or qualified == raw_exact
+            or qualified.endswith(dot_raw_exact)
+            or key.endswith(dot_raw_exact)
+        ):
+            best = (0, 0, 0, 0, len(key), _MCP_KIND_ORDER[kind], key)
+        elif (not has_dot and mlow == raw_exact) or (
+            dotted_exact
+            and mlow == dotted_member
+            and (key == dotted_exact or qualified == dotted_exact)
+        ):
+            # Tier 1a: Exact raw member identifier (or space-separated Type Member)
+            # takes precedence over pluralized or Add<Target> matches.
+            best = (1, 0, _MCP_KIND_ORDER[kind], 0, len(key), 0, key)
         else:
-            score = 2
-        ranked.append((score, _MCP_KIND_ORDER[kind], len(key), key, clr_type, member, kind, info))
-    ranked.sort(key=lambda r: r[:4])
+            for words, wset, is_alias in variants:
+                tok_in_km = True
+                for word in words:
+                    if word not in m_set and word not in t_tokens:
+                        tok_in_km = False
+                        break
+                if not tok_in_km:
+                    in_qual = True
+                    for word in words:
+                        if word not in qualified:
+                            in_qual = False
+                            break
+                    if not in_qual:
+                        if not alias_key:
+                            continue
+                        in_alias = True
+                        for word in words:
+                            if word not in alias_key:
+                                in_alias = False
+                                break
+                        if not in_alias:
+                            continue
+
+                kind_ord = _MCP_KIND_ORDER[kind]
+                is_enum = 1 if kind == 'enum_value' else 0
+                alias_ord = 1 if is_alias else 0
+                is_add_creator = (
+                    kind == 'method'
+                    and starts_add
+                    and 'add' not in wset
+                    and m_set == (wset | _MCP_ADD_TOKEN)
+                )
+                if (not is_alias and mlow == joined) or wset == m_set or is_add_creator:
+                    # Tier 1b: Normalized/multi-word exact member or Add<Target> creator;
+                    # kind_ord precedes alias_ord so actionable properties/methods outrank
+                    # enum values on UI phrases such as "von mises stress".
+                    sub_ord = (
+                        0 if (not is_alias and mlow == joined) else (1 if wset == m_set else 2)
+                    )
+                    cand = (1, 1, kind_ord, sub_ord, alias_ord, len(key), key)
+                elif tok_in_km and (wset & m_set):
+                    # Tier 2: Whole-token match across DisplayType.Member with >=1 word in member.
+                    extra = (len(m_set) if wset <= m_set else len(m_set | t_tokens)) - len(wset)
+                    cand = (2, is_enum, extra, alias_ord, len(key), kind_ord, key)
+                elif all(w in mlow for w in words):
+                    # Tier 3: Substring match of all query words inside member name.
+                    cand = (3, is_enum, len(m_set), alias_ord, len(key), kind_ord, key)
+                elif any(w in mlow for w in words):
+                    # Tier 4: Substring match with >=1 word in member name.
+                    cand = (4, is_enum, len(m_set | t_tokens), alias_ord, len(key), kind_ord, key)
+                else:
+                    # Tier 5: Fallback matches relying on namespace or type name only.
+                    cand = (5, is_enum, len(m_set | t_tokens), alias_ord, len(key), kind_ord, key)
+
+                if best is None or cand < best:
+                    best = cand
+
+        if best is not None:
+            ranked.append((best, clr_type, member, kind, info))
+
+    ranked.sort(key=lambda r: r[0])
     matches = []
-    for _, _, _, _, clr_type, member, kind, info in ranked[:limit]:
-        exact = joined in (
-            (aliases.get(clr_type.FullName, clr_type.Name) + '.' + member).lower().replace('.', ''),
-            ((clr_type.FullName or '') + '.' + member).lower().replace('.', ''),
-        )
+    for score, clr_type, member, kind, info in ranked[:limit]:
+        exact = score[0] == 0
         documentation = _mcp_documentation(clr_type, member, kind, info, full=exact)
         match = {
             'name': '{0}.{1}'.format(aliases.get(clr_type.FullName, clr_type.Name), member),
@@ -989,7 +1194,7 @@ def _mcp_search_api(args):
         'query': args['query'],
         'match_count': len(ranked),
         'truncated': len(ranked) > len(matches),
-        'types': described[:3],
+        'types': described,
         'matches': matches,
         'documentation_source': 'Installed XML beside reflected assemblies; no network requests.',
     }
